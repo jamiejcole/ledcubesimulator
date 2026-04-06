@@ -14,11 +14,24 @@ public class LightMaster : MonoBehaviour
     [SerializeField] private Slider sizeSlider;
     [SerializeField] private Slider spacingSlider;
 
+    [Header("Math")]
+    [SerializeField, Range(-10f, 100f)] private float yOffset = 0;
+    [SerializeField] private int xMultiplier = 1;
+    [SerializeField] private int zMultiplier = 1;
+    [SerializeField] private float xPow = 1;
+    [SerializeField] private float zPow = 1;
+    [SerializeField] private float xSpeed = 1;
+    [SerializeField] private float zSpeed = 1;
+    [SerializeField] private float minOscillate = -5;
+    [SerializeField] private float maxOscillate = 5;
+
     private List<GameObject> spawnedObjects = new List<GameObject>();
-    private List<EmissionIntensityController> controllers = new List<EmissionIntensityController>();
+    private EmissionIntensityController[,,] controllers;
 
     private float currentIntensity = 1f;
     private bool isRunning = false;
+
+    private float[,,] intensities;
 
     void Start()
     {
@@ -27,7 +40,7 @@ public class LightMaster : MonoBehaviour
             intensitySlider.minValue = 0f;
             intensitySlider.maxValue = 1f;
             intensitySlider.value = 1f;
-            intensitySlider.onValueChanged.AddListener(SetIntensityAll);
+            //intensitySlider.onValueChanged.AddListener(SetIntensityAll);
         }
 
         if (sizeSlider != null)
@@ -45,12 +58,14 @@ public class LightMaster : MonoBehaviour
             spacingSlider.value = distanceBetweenLeds;
             spacingSlider.onValueChanged.AddListener(OnSpacingChanged);
         }
+        //StartMatrix();
     }
     public void StartMatrix()
     {
         if (isRunning) return;
 
         isRunning = true;
+        intensities = new float[ledMatrixSize, ledMatrixSize, ledMatrixSize];
         RebuildMatrix();
     }
     public void StopMatrix()
@@ -64,7 +79,6 @@ public class LightMaster : MonoBehaviour
         }
 
         spawnedObjects.Clear();
-        controllers.Clear();
     }
 
     public void RestartMatrix()
@@ -73,18 +87,42 @@ public class LightMaster : MonoBehaviour
         StartMatrix();
     }
 
+    // oscilaltes between
+    private float OscillateLinear(float min, float max, float speed)
+    {
+        float t = Mathf.PingPong(Time.time * speed, 1f);
+        return Mathf.Lerp(min, max, t);
+    }
+
+    // Gets the height, y, of a coordinate x and y
+    private int getMaxY(int x, int z)
+    {
+        float yPos = (xMultiplier * Mathf.Pow(Mathf.Sin(x + OscillateLinear(minOscillate, maxOscillate, xSpeed)), xPow)) * (zMultiplier * Mathf.Pow(Mathf.Cos(z + OscillateLinear(minOscillate, maxOscillate, zSpeed)), zPow)) + yOffset;
+        return (int)Mathf.Round(yPos);
+    }
+
+    // Given an x and y coordinate, check if a height, z, should be lit
+    // Determined by whether or not the z positions is under the curve
+    private bool isLit(int x, int y, int z)
+    {
+        return (y <= getMaxY(x, z));
+    }
+
     private void RebuildMatrix()
     {
         StopMatrix();
         isRunning = true;
 
+        controllers = new EmissionIntensityController[ledMatrixSize, ledMatrixSize, ledMatrixSize];
+        intensities = new float[ledMatrixSize, ledMatrixSize, ledMatrixSize];
+
         Vector3 origin = transform.position;
 
-        for (int i = 0; i < ledMatrixSize; i++)
+        for (int i = 0; i < ledMatrixSize; i++) // x
         {
-            for (int j = 0; j < ledMatrixSize; j++)
+            for (int j = 0; j < ledMatrixSize; j++) // y
             {
-                for (int k = 0; k < ledMatrixSize; k++)
+                for (int k = 0; k < ledMatrixSize; k++) // z
                 {
                     Vector3 pos = origin + new Vector3(
                         i * distanceBetweenLeds,
@@ -93,13 +131,54 @@ public class LightMaster : MonoBehaviour
                     );
 
                     GameObject obj = Instantiate(ledPrefab, pos, Quaternion.identity, transform);
-                    spawnedObjects.Add(obj);
 
                     var controller = obj.GetComponent<EmissionIntensityController>();
+                    controllers[i, j, k] = controller;
+
+                    float value = isLit(i, j, k) ? currentIntensity : 0f;
+                    intensities[i, j, k] = value;
+
                     if (controller != null)
                     {
-                        controllers.Add(controller);
-                        controller.SetIntensity(currentIntensity);
+                        controller.SetIntensity(value);
+                    }
+                }
+            }
+        }
+    }
+
+    void Update()
+    {
+        if (!isRunning) return;
+        RecalculateIntensities();
+        ApplyIntensities(); 
+    }
+
+    private void RecalculateIntensities()
+    {
+        for (int i = 0; i < ledMatrixSize; i++)
+        {
+            for (int j = 0; j < ledMatrixSize; j++)
+            {
+                for (int k = 0; k < ledMatrixSize; k++)
+                {
+                    intensities[i, j, k] = isLit(i, j, k) ? currentIntensity : 0f;
+                }
+            }
+        }
+    }
+
+    private void ApplyIntensities()
+    {
+        for (int i = 0; i < ledMatrixSize; i++)
+        {
+            for (int j = 0; j < ledMatrixSize; j++)
+            {
+                for (int k = 0; k < ledMatrixSize; k++)
+                {
+                    if (controllers[i, j, k] != null)
+                    {
+                        controllers[i, j, k]?.SetIntensity(intensities[i, j, k]);
                     }
                 }
             }
@@ -126,5 +205,9 @@ public class LightMaster : MonoBehaviour
     {
         distanceBetweenLeds = value;
         if (isRunning) RebuildMatrix();
+    }
+    public float GetMatrixWorldSize()
+    {
+        return (ledMatrixSize - 1) * distanceBetweenLeds;
     }
 }
